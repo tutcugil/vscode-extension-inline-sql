@@ -161,7 +161,7 @@ describe('SQL highlighting decorations', () => {
     assert.deepStrictEqual(texts(editor, COLOR.identifier), ['id', 'name', 'users']);
   });
 
-  it('ignores edits to other documents and skips editors that are no longer active', () => {
+  it('ignores edits to other documents and skips editors that are no longer visible', () => {
     const editor = decorate('const q = "SELECT id FROM users";');
     const other = new FakeEditor(new FakeDocument('x', 'typescript', '/project/other.ts'));
     host.events.textDocument.fire({ document: other.document });
@@ -169,9 +169,44 @@ describe('SQL highlighting decorations', () => {
 
     host.events.textDocument.fire({ document: editor.document });
     host.vscode.window.activeTextEditor = other;
+    host.vscode.window.visibleTextEditors = [other];
     const calls = editor.setDecorationsCalls;
     timers.flush();
     assert.strictEqual(editor.setDecorationsCalls, calls);
+  });
+
+  it('decorates every visible editor in split views, initially and after edits', () => {
+    const left = new FakeEditor(new FakeDocument('const a = "SELECT id FROM users";', 'typescript', '/project/a.ts'));
+    const right = new FakeEditor(new FakeDocument('q = "SELECT name FROM orders"', 'python', '/project/b.py'));
+    host.vscode.window.activeTextEditor = left;
+    host.vscode.window.visibleTextEditors = [left, right];
+    provider = new Provider();
+    assert.deepStrictEqual(texts(right, COLOR.identifier), ['name', 'orders']);
+
+    right.document.text = 'q = "SELECT name, total FROM orders"';
+    host.events.textDocument.fire({ document: right.document });
+    timers.flush();
+    assert.deepStrictEqual(texts(right, COLOR.identifier), ['name', 'total', 'orders']);
+  });
+
+  it('decorates editors that become visible without focus', () => {
+    provider = new Provider();
+    const editor = new FakeEditor(new FakeDocument('q = "SELECT id FROM users"', 'python', '/project/c.py'));
+    host.vscode.window.visibleTextEditors = [editor];
+    host.events.visibleEditors.fire([editor]);
+    assert.deepStrictEqual(texts(editor, COLOR.identifier), ['id', 'users']);
+  });
+
+  it('covers host interpolations with nested braces completely', () => {
+    const editor = decorate('const q = `SELECT ${fn({ a: 1 })} FROM users WHERE id = ${ids[0]}`;');
+    assert.deepStrictEqual(texts(editor, COLOR.interpolation), ['${fn({ a: 1 })}', '${ids[0]}']);
+    assert.deepStrictEqual(texts(editor, COLOR.identifier), ['users', 'id']);
+  });
+
+  it('splits bracket identifiers around real host interpolations', () => {
+    const editor = decorate('var q = $"SELECT [Name] FROM [Queue_{suffix}_Items]";', 'csharp');
+    assert.deepStrictEqual(texts(editor, COLOR.interpolation), ['{suffix}']);
+    assert.deepStrictEqual(texts(editor, COLOR.identifier), ['Name', 'Queue_', '_Items']);
   });
 
   it('decorates an editor when it becomes active', () => {

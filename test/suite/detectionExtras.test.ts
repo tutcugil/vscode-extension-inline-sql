@@ -210,3 +210,40 @@ describe('Keyword patterns', () => {
     assert.strictEqual(new Set(ALL_SQL_KEYWORDS).size >= 80, true);
   });
 });
+
+describe('statement-keyword false positives', () => {
+  const ui = [
+    'delete', 'update', 'Delete', 'DELETE', 'UPDATE', 'Create account', 'Delete item?', 'Select all items',
+    'Select an option', 'Set as default', 'Update failed. Try again', 'Update: new version available',
+    'Update 3 items', "Delete user's data", 'Begin', 'commit', 'Set password', 'Select a file, then continue',
+  ];
+  for (const text of ui) {
+    it(`does not treat UI text ${JSON.stringify(text)} as SQL`, () => {
+      assert.strictEqual(isSqlString(text), false);
+    });
+  }
+
+  const sql = [
+    'SELECT 1', 'SELECT 1+1', 'SELECT NOW()', 'SELECT @@VERSION', 'select id, name from users',
+    'delete from sessions', 'update users set name = $1', 'insert into t values (1)', 'create index ix on t(a)',
+    'COMMIT', 'ROLLBACK', 'BEGIN TRANSACTION', 'EXEC MyProc', 'EXEC sp_who', 'exec dbo.proc @a = 1',
+    'CALL p()', 'DECLARE @x INT', 'SET NOCOUNT ON', 'GRANT SELECT ON t TO u', 'select :id', '-- c\nSELECT 1',
+    'select id\\nfrom users',
+  ];
+  for (const text of sql) {
+    it(`still detects ${JSON.stringify(text)}`, () => {
+      assert.strictEqual(isSqlString(text), true);
+    });
+  }
+
+  it('treats a lone keyword followed by whitespace as a statement being typed', () => {
+    assert.strictEqual(isSqlString('UPDATE '), true);
+    assert.strictEqual(isSqlString('select '), true);
+    assert.strictEqual(isSqlString('UPDATE'), false);
+  });
+
+  it('ignores UI strings in host code', () => {
+    const code = "const a = 'Delete item?'; const t = { type: 'UPDATE' }; const q = 'DELETE FROM t WHERE id = ?';";
+    assert.deepStrictEqual(detectSqlRegions(code, 'typescript').map(r => r.sqlText), ['DELETE FROM t WHERE id = ?']);
+  });
+});
