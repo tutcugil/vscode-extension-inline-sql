@@ -117,6 +117,14 @@ describe('Extension activation', () => {
 describe('Extension manifest', () => {
   const properties = manifest.contributes.configuration.properties;
 
+  it('ships a PNG icon within the Marketplace limit of 1024x1024 pixels', () => {
+    const png = readFileSync(join(__dirname, '../../..', manifest.icon));
+    assert.strictEqual(png.toString('ascii', 1, 4), 'PNG');
+    const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    assert.ok(width <= 1024 && height <= 1024, `icon is ${width}x${height}`);
+    assert.ok(manifest.files.includes(manifest.icon));
+  });
+
   it('activates for exactly the supported languages', () => {
     assert.deepStrictEqual([...manifest.activationEvents].sort(), LANGUAGES.map(l => `onLanguage:${l}`).sort());
     assert.deepStrictEqual([...properties['inlineSql.languages'].default].sort(), [...LANGUAGES].sort());
