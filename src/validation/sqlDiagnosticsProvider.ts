@@ -207,7 +207,7 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
    * Only includes keywords that unambiguously start a new statement.
    * SELECT is excluded because it commonly appears as part of INSERT...SELECT.
    */
-  private static readonly STMT_BOUNDARY = /(?<=\n)\s*(?=(?:INSERT|UPDATE|DELETE|DECLARE|BEGIN|COMMIT|ROLLBACK|IF|END|EXEC(?:UTE)?|DROP|CREATE|ALTER|MERGE|TRUNCATE|PRINT|RAISERROR|THROW|USE|GO)\b)/i;
+  private static readonly STMT_BOUNDARY = /(?<=\n)[ \t]*(?=(?:INSERT|UPDATE|DELETE|DECLARE|BEGIN|COMMIT|ROLLBACK|IF|END|EXEC(?:UTE)?|DROP|CREATE|ALTER|MERGE|TRUNCATE|PRINT|RAISERROR|THROW|USE|GO)\b)/i;
 
   /**
    * Split a multi-statement T-SQL block into individual statements.
@@ -260,13 +260,14 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
     const refined: Array<{ sql: string; offset: number }> = [];
     for (const entry of results) {
       const parts = entry.sql.split(SqlDiagnosticsProvider.STMT_BOUNDARY);
-      let offset = entry.offset;
+      let searchFrom = 0;
       for (const part of parts) {
         const t = part.trim();
         if (t) {
-          refined.push({ sql: t, offset: offset + entry.sql.indexOf(t, offset - entry.offset) });
+          const index = entry.sql.indexOf(t, searchFrom);
+          refined.push({ sql: t, offset: entry.offset + index });
+          searchFrom = index + t.length;
         }
-        offset += part.length;
       }
     }
 

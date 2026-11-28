@@ -112,12 +112,16 @@ function extractJavaScriptStrings(text: string): StringLiteral[] {
     }
     // Skip regex literals (basic heuristic)
     if (text[i] === '/' && isRegexContext(text, i)) {
-      i++;
-      while (i < text.length && text[i] !== '/') {
-        if (text[i] === '\\') { i++; }
-        i++;
+      // A regex literal never spans lines; an unterminated candidate is division or JSX.
+      let j = i + 1;
+      let inClass = false;
+      while (j < text.length && text[j] !== '\n' && (inClass || text[j] !== '/')) {
+        if (text[j] === '\\') { j++; }
+        else if (text[j] === '[') { inClass = true; }
+        else if (text[j] === ']') { inClass = false; }
+        j++;
       }
-      i++; // skip closing /
+      i = text[j] === '/' ? j + 1 : i + 1;
       continue;
     }
     // Template literal
@@ -171,12 +175,13 @@ function extractJavaScriptStrings(text: string): StringLiteral[] {
 }
 
 function isRegexContext(text: string, pos: number): boolean {
-  // Simple heuristic: if preceded by =, (, [, !, &, |, ^, ~, ,, ;, :, {, }
-  // or start of line, it's likely a regex
+  // Simple heuristic: if preceded by =, (, [, !, &, |, ^, ~, ,, ;, :, {
+  // or start of file, it's likely a regex. '<' and '}' are excluded: they precede
+  // the slash of JSX closing tags (</div>) and self-closing tags ({x} />).
   let j = pos - 1;
   while (j >= 0 && (text[j] === ' ' || text[j] === '\t')) { j--; }
   if (j < 0) { return true; }
-  return /[=([!&|^~,;:{}?+\-*%<>]/.test(text[j]);
+  return /[=([!&|^~,;:{?+\-*%>]/.test(text[j]);
 }
 
 // ─── Python ────────────────────────────────────────────────────────────

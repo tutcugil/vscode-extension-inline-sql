@@ -138,6 +138,28 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
+# OS files
 .DS_Store
 **/.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors / IDEs (shared launch/tasks configs stay tracked)
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+
+# Claude Code local settings and worktrees
+.claude/settings.local.json
+.claude/worktrees/
+
+# Extension packages
 *.vsix
+
+# Local secrets / certificates
+*.pem
+*.key

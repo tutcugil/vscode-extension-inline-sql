@@ -58,9 +58,14 @@ export function formatLiteral(
     const leading = literal.content.match(/^\s*\r?\n/)?.[0] ?? '';
     const trailing = literal.content.match(/\r?\n[\t ]*$/)?.[0] ?? '';
     const closingIndent = trailing.match(/[\t ]*$/)?.[0] ?? '';
-    const contentIndent = (literal.type === 'raw' ? closingIndent : baseIndent) + (options.useTabs ? '\t' : ' '.repeat(indent));
+    // A Java text block's content starts on its own line: keep that line's indentation for
+    // every line (including the first) so the block is neither dedented nor indented further.
+    const textblock = literal.type === 'textblock';
+    const contentIndent = textblock
+      ? literal.content.slice(leading.length).match(/^[\t ]*/)?.[0] ?? ''
+      : (literal.type === 'raw' ? closingIndent : baseIndent) + (options.useTabs ? '\t' : ' '.repeat(indent));
     formatted = formatted.split('\n').map((line, index) =>
-      index === 0 && !leading ? line : contentIndent + line
+      (index === 0 && !leading && !textblock) || !line ? line : contentIndent + line
     ).join('\n');
     formatted = leading + formatted + trailing;
   } else {

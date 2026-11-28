@@ -2,7 +2,7 @@ import { StringLiteral } from '../types';
 
 /** Find the end of a host expression, ignoring braces in quoted values/comments. */
 export function interpolationEnd(text: string, start: number, width = 1, languageId = 'typescript'): number {
-  const frames: Array<{ mode: string; depth: number; width: number }> = [{ mode: 'code', depth: 0, width }];
+  const frames: Array<{ mode: string; depth: number; width: number; nest?: number; spec?: boolean }> = [{ mode: 'code', depth: 0, width }];
   for (let i = start; i < text.length; i++) {
     const frame = frames[frames.length - 1];
     const ch = text[i];
@@ -19,7 +19,14 @@ export function interpolationEnd(text: string, start: number, width = 1, languag
       const end = text.indexOf('*/', i + 2);
       if (end < 0) { return -1; }
       i = end + 1;
-    } else if ((languageId !== 'python' && text.startsWith('//', i)) || (languageId === 'python' && ch === '#')) {
+    } else if (languageId === 'python' && (ch === '(' || ch === '[')) {
+      frame.nest = (frame.nest ?? 0) + 1;
+    } else if (languageId === 'python' && (ch === ')' || ch === ']')) {
+      frame.nest = (frame.nest ?? 0) - 1;
+    } else if (languageId === 'python' && ch === ':' && frame.depth === 0 && !frame.nest) {
+      // Top-level colon starts the format spec, where '#' is a flag ({x:#x}), not a comment.
+      frame.spec = true;
+    } else if ((languageId !== 'python' && text.startsWith('//', i)) || (languageId === 'python' && ch === '#' && !frame.spec)) {
       const end = text.indexOf('\n', i + 2);
       if (end < 0) { return -1; }
       i = end;
