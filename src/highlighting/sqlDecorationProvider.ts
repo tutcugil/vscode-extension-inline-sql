@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { interpolationSpans as hostInterpolationSpans } from '../detection/interpolations';
 import { documentSqlRegions } from '../configuration';
 import { SQL_STATEMENT_KEYWORDS, SQL_CLAUSE_KEYWORDS } from '../detection/patterns';
 
@@ -141,10 +142,13 @@ export class SqlDecorationProvider implements vscode.Disposable {
       vscode.window.onDidChangeActiveTextEditor(editor => {
         if (editor) { this.updateDecorations(editor); }
       }),
+      // Split views: decorate every visible editor, not only the focused one.
+      vscode.window.onDidChangeVisibleTextEditors(editors => {
+        for (const editor of editors) { this.updateDecorations(editor); }
+      }),
       vscode.workspace.onDidChangeTextDocument(event => {
-        const editor = vscode.window.activeTextEditor;
-        if (editor && event.document === editor.document) {
-          this.scheduleUpdate(editor);
+        if (vscode.window.visibleTextEditors.some(editor => editor.document === event.document)) {
+          this.scheduleUpdate(event.document);
         }
       }),
     );
@@ -155,22 +159,22 @@ export class SqlDecorationProvider implements vscode.Disposable {
       }
     }));
 
-    // Decorate current editor
-    if (vscode.window.activeTextEditor) {
-      this.updateDecorations(vscode.window.activeTextEditor);
-    }
+    // Decorate the editors that are already open
+    const initial = new Set(vscode.window.visibleTextEditors);
+    if (vscode.window.activeTextEditor) { initial.add(vscode.window.activeTextEditor); }
+    for (const editor of initial) { this.updateDecorations(editor); }
   }
 
-  private scheduleUpdate(editor: vscode.TextEditor): void {
-    const key = editor.document.uri.toString();
+  private scheduleUpdate(document: vscode.TextDocument): void {
+    const key = document.uri.toString();
     const existing = this.debounceTimers.get(key);
     if (existing) { clearTimeout(existing); }
 
     this.debounceTimers.set(key, setTimeout(() => {
       this.debounceTimers.delete(key);
-      // Verify the editor is still active before applying decorations
-      if (vscode.window.activeTextEditor === editor) {
-        this.updateDecorations(editor);
+      // Only editors still showing the document are decorated
+      for (const editor of vscode.window.visibleTextEditors) {
+        if (editor.document === document) { this.updateDecorations(editor); }
       }
     }, 200));
   }
@@ -220,10 +224,18 @@ export class SqlDecorationProvider implements vscode.Disposable {
         commentRanges.push({ range: new vscode.Range(startPos, endPos) });
       }
 
-      // Match bracket identifiers: [column_name] etc.
+      // Host interpolations, found by the parser so nested braces (${fn({ a })}) are complete.
+      const hostSpans = region.literal && region.literal.contentStart === region.startOffset
+        ? hostInterpolationSpans(region.literal, languageId)
+        : [];
+      const overlapsHost = (start: number, end: number) => hostSpans.some(h => start < h.end && end > h.start);
+
+      // Match bracket identifiers: [column_name] etc. (not host code such as ${ids[0]})
       const bracketSpans: Array<{ start: number; end: number }> = [];
       for (match of regionText.matchAll(bracketIdentifierPattern)) {
         if (commentSpans.some(c => match!.index >= c.start && match!.index < c.end)) { continue; }
+        const inHost = hostSpans.some(h => match!.index >= h.start && match!.index + match![0].length <= h.end);
+        if (inHost) { continue; }
         const matchStart = match.index;
         const matchEnd = match.index + match[0].length;
         bracketSpans.push({ start: matchStart, end: matchEnd });
@@ -270,11 +282,18 @@ export class SqlDecorationProvider implements vscode.Disposable {
 
       // Match interpolation variables: {expr}, ${expr}
       // These are host language expressions embedded in SQL strings
+      // Host interpolations first; the pattern adds plain placeholders such as {0}.
       const interpolationPattern = /\$?\{[^}]+\}/g;
       const interpolationSpans: Array<{ start: number; end: number }> = [];
+      for (const span of hostSpans) {
+        interpolationSpans.push(span);
+        interpolationRanges.push({ range: new vscode.Range(
+          doc.positionAt(region.startOffset + span.start), doc.positionAt(region.startOffset + span.end)) });
+      }
       for (match of regionText.matchAll(interpolationPattern)) {
         const matchStart = match.index;
         const matchEnd = match.index + match[0].length;
+        if (overlapsHost(matchStart, matchEnd)) { continue; }
         // Skip if inside a comment
         if (commentSpans.some(c => matchStart >= c.start && matchStart < c.end)) { continue; }
         // Skip escaped braces {{ }}

@@ -3,6 +3,7 @@ import { extractStrings } from './stringExtractor';
 import { transformInterpolations } from './interpolations';
 import {
   matchesSqlStatementStart,
+  stripLeadingSqlComments,
   ALL_SQL_KEYWORDS,
   SQL_STATEMENT_KEYWORDS,
   MIN_SQL_STRING_LENGTH,
@@ -53,9 +54,12 @@ export function isSqlString(content: string, minKeywords: number = 2): boolean {
     return false;
   }
 
-  // Fast path: starts with a SQL statement keyword
+  // Fast path: starts with a SQL statement keyword and has a SQL shape
+  // (rejects UI text such as 'delete', 'Create account', 'Delete item?').
   if (matchesSqlStatementStart(trimmed)) {
-    return true;
+    // A lone keyword followed by whitespace is a statement being typed ("UPDATE |").
+    const typing = /^\S+$/.test(trimmed) && /\s$/.test(content);
+    return typing || hasStatementShape(stripLeadingSqlComments(trimmed));
   }
 
   // Skip pipe-delimited strings (e.g. "col1|col2|col3") — not SQL
@@ -72,6 +76,50 @@ export function isSqlString(content: string, minKeywords: number = 2): boolean {
 
   const distinctKeywords = countDistinctKeywords(trimmed);
   return distinctKeywords >= minKeywords;
+}
+
+/** Statements that are complete on their own, e.g. `COMMIT`. */
+const STANDALONE_STATEMENTS = new Set(['COMMIT', 'ROLLBACK', 'BEGIN']);
+
+/**
+ * Keywords that rarely follow a statement verb in English UI text, so their presence
+ * confirms SQL in any case (`delete from t`, `create table t`). Words such as ALL, IN,
+ * AS or DEFAULT are left out: 'Select all items', 'Set as default'.
+ */
+const STRONG_FOLLOW_KEYWORD = /\b(?:FROM|WHERE|INTO|VALUES|JOIN|TABLE|INDEX|VIEW|PROCEDURE|FUNCTION|TRIGGER)\b/i;
+
+/**
+ * SQL punctuation that does not occur in short UI phrases: `@p`, `*`, `=`, `<>`, `;`,
+ * `$1`, `#tmp`, `[col]`, `sp_name`, `dbo.proc`, `f()`, `:name`.
+ */
+const SQL_SYMBOL = /[@*=<>;$#[\]_`()]|\w\.\w|(?:^|[\s(=,]):\w/;
+
+const UPPERCASE_KEYWORD = new RegExp(`\\b(?:${ALL_SQL_KEYWORDS.join('|')})\\b`);
+
+/**
+ * Decide whether text that starts with a statement keyword is SQL rather than prose
+ * ('delete', 'Create account', 'Delete item?', 'Select all items').
+ */
+function hasStatementShape(source: string): boolean {
+  // Source text keeps escape sequences ("select id\\nfrom t"); treat them as whitespace.
+  const text = source.replace(/\\[ntr]/g, ' ').trim();
+  const words = text.split(/\s+/);
+  const keyword = words[0].match(/^[A-Za-z]+/)?.[0] ?? '';
+  const upperCase = keyword === keyword.toUpperCase();
+  if (words.length === 1) {
+    return upperCase && words[0] === keyword && STANDALONE_STATEMENTS.has(keyword);
+  }
+  // Ignore sentence punctuation at the end ('Delete item?', 'Update now.').
+  const rest = text.slice(words[0].length).replace(/[.!?]+\s*$/, '').trim();
+  if (STRONG_FOLLOW_KEYWORD.test(rest) || SQL_SYMBOL.test(rest)) {
+    return true;
+  }
+  // A single numeric/expression operand: 'SELECT 1', 'SELECT 1+1'.
+  if (/^\S*\d\S*$/.test(rest)) {
+    return true;
+  }
+  // Upper-case SQL style: 'BEGIN TRANSACTION', 'EXEC MyProc', 'SET NOCOUNT ON'.
+  return upperCase && (words.length === 2 || UPPERCASE_KEYWORD.test(rest));
 }
 
 /**

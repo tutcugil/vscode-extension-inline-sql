@@ -2,7 +2,7 @@
   "name": "vscode-extension-inline-sql",
   "displayName": "Inline SQL Highlighter",
   "description": "SQL syntax highlighting, autocomplete, validation, and formatting for inline SQL strings",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "tutcugil",
   "icon": "images/icon.png",
   "engines": {
@@ -82,7 +82,7 @@
             "sqlite"
           ],
           "enumDescriptions": [
-            "Auto-detect based on host language (C# \u2192 TransactSQL, others \u2192 MySQL)",
+            "Auto-detect based on host language (C# → TransactSQL, others → MySQL)",
             "MySQL",
             "PostgreSQL",
             "TransactSQL (SQL Server)",
@@ -147,6 +147,15 @@
               "passwordEnv": {
                 "type": "string",
                 "description": "Environment variable containing the database password."
+              },
+              "ssl": {
+                "type": "boolean",
+                "description": "Connect over TLS. Defaults to false for postgres/mysql; mssql always encrypts unless set to false."
+              },
+              "sslRejectUnauthorized": {
+                "type": "boolean",
+                "default": true,
+                "description": "Verify the server's TLS certificate. Set to false only for self-signed certificates you trust."
               }
             },
             "required": [
@@ -179,7 +188,7 @@
     "compile": "webpack",
     "watch": "webpack --watch",
     "package": "webpack --mode production --devtool hidden-source-map",
-    "lint": "eslint src test/suite --max-warnings 0",
+    "lint": "eslint src test/suite test/helpers --max-warnings 0",
     "test": "npm run test:unit",
     "test:unit": "tsc -p tsconfig.test.json && mocha \"out/test/suite/**/*.test.js\"",
     "pretest": "npm run typecheck",
@@ -187,19 +196,19 @@
     "vsix": "vsce package --no-dependencies"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/mocha": "^10.0.6",
-    "@types/node": "^20.19.43",
+    "@types/node": "^22.20.7",
     "@types/vscode": "1.85.0",
-    "@typescript-eslint/eslint-plugin": "^8.70.0",
-    "@typescript-eslint/parser": "^8.70.0",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "@vscode/vsce": "^4.0.0",
     "eslint": "^10.11.0",
     "mocha": "^12.0.2",
     "ts-loader": "^9.6.2",
     "typescript": "~5.9.3",
     "webpack": "^5.111.1",
-    "webpack-cli": "^7.2.3",
-    "@eslint/js": "^10.0.1",
-    "@vscode/vsce": "^4.0.0"
+    "webpack-cli": "^7.2.3"
   },
   "dependencies": {
     "node-sql-parser": "^5.3.2",
@@ -230,5 +239,9 @@
     "LICENSE",
     "CHANGELOG.md"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.9"
+  }
 }
