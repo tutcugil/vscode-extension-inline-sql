@@ -32,6 +32,7 @@ export class ConnectionManager implements vscode.Disposable {
   private schemaCache: SchemaCache;
   private disposables: vscode.Disposable[] = [];
   private passwordWarningShown = false;
+  private configErrorShown = false;
   private generation = 0;
   private nextRetryTime = 0;
   private disposed = false;
@@ -80,13 +81,13 @@ export class ConnectionManager implements vscode.Disposable {
 
     // Validate host format (basic sanity check)
     if (conn.host && !/^[\w.\-:[\]]+$/.test(conn.host)) {
-      vscode.window.showErrorMessage('Inline SQL: Invalid host format in connection configuration.');
+      this.showConfigErrorOnce('Inline SQL: Invalid host format in connection configuration.');
       return undefined;
     }
 
     // Validate port range
     if (conn.port !== undefined && (conn.port < 1 || conn.port > 65535 || !Number.isInteger(conn.port))) {
-      vscode.window.showErrorMessage('Inline SQL: Invalid port in connection configuration (must be 1-65535).');
+      this.showConfigErrorOnce('Inline SQL: Invalid port in connection configuration (must be 1-65535).');
       return undefined;
     }
 
@@ -103,6 +104,13 @@ export class ConnectionManager implements vscode.Disposable {
       return undefined;
     }
     return { ...conn, password: conn.passwordEnv ? process.env[conn.passwordEnv] : conn.password };
+  }
+
+  /** Called for every completion request, so report a broken setting once per configuration. */
+  private showConfigErrorOnce(message: string): void {
+    if (this.configErrorShown) { return; }
+    this.configErrorShown = true;
+    vscode.window.showErrorMessage(message);
   }
 
   async getSchema(): Promise<SchemaInfo | undefined> {
@@ -269,6 +277,7 @@ export class ConnectionManager implements vscode.Disposable {
 
   private invalidate(): void {
     this.generation++;
+    this.configErrorShown = false;
     this.nextRetryTime = 0;
     this.pendingSchemaFetch = null;
     this.schemaCache.invalidate();

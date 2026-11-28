@@ -12,33 +12,34 @@ concurrency:
   group: release-${{ github.event.pull_request.base.ref }}
   cancel-in-progress: false
 
+# Graph: verify (CI workflow) -> version -> package -> (github-release | publish-npm) -> publish-marketplace (prod only)
 jobs:
-  release:
+  verify:
+    name: Verify
     if: github.event.pull_request.merged == true
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
+    uses: ./.github/workflows/ci.yml
+    with:
+      skip-package: true
 
+  version:
+    name: Determine version
+    if: github.event.pull_request.merged == true
+    needs: verify
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      npm_tag: ${{ steps.release.outputs.npm_tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          registry-url: https://npm.pkg.github.com
-          scope: '@tutcugil'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify
-        run: |
-          npm run lint
-          npm test
-          npm audit --audit-level=moderate
 
       - name: Read version from package.json
         id: version
@@ -67,9 +68,28 @@ jobs:
             echo "npm_tag=$NPM_TAG"
           } >> "$GITHUB_OUTPUT"
 
+  package:
+    name: Package VSIX
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Package VSIX
         env:
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
           RELEASE_BRANCH: ${{ github.event.pull_request.base.ref }}
         run: |
           if [ "$RELEASE_BRANCH" = "test" ]; then
@@ -78,17 +98,75 @@ jobs:
             npm run vsix -- -o "inline-sql-${RELEASE_VERSION}.vsix"
           fi
 
+      - name: Upload VSIX
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-vsix
+          path: inline-sql-${{ needs.version.outputs.version }}.vsix
+          if-no-files-found: error
+          retention-days: 30
+
+      # The npm package ships the bundle that vsce just built (see "files" in package.json).
+      - name: Upload extension bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: dist/extension.js
+          if-no-files-found: error
+          retention-days: 30
+
+  github-release:
+    name: GitHub release
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download VSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-vsix
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          tag_name: ${{ steps.release.outputs.tag }}
-          name: ${{ steps.release.outputs.version }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          # Tag the merged commit, not the repository's default branch.
+          target_commitish: ${{ github.event.pull_request.merge_commit_sha }}
+          name: ${{ needs.version.outputs.version }}
           body: ${{ github.event.pull_request.body }}
           prerelease: ${{ github.event.pull_request.base.ref == 'test' }}
           files: "*.vsix"
 
+  publish-npm:
+    name: Publish to GitHub Packages
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com
+          scope: '@tutcugil'
+
+      - name: Download extension bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: dist
+
       - name: Publish to GitHub Packages
         run: |
+          test -s dist/extension.js
           npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
           node -e "
             const pkg = require('./package.json');
@@ -97,13 +175,38 @@ jobs:
           "
           npm publish --tag "$NPM_TAG"
         env:
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
-          NPM_TAG: ${{ steps.release.outputs.npm_tag }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          NPM_TAG: ${{ needs.version.outputs.npm_tag }}
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  publish-marketplace:
+    name: Publish to VS Code Marketplace
+    # Runs last, as before: only for prod and only after the release and npm publish succeeded.
+    if: github.event.pull_request.base.ref == 'prod'
+    needs: [version, package, github-release, publish-npm]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download VSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-vsix
+
       - name: Publish to VS Code Marketplace
-        if: github.event.pull_request.base.ref == 'prod'
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: npx --no-install vsce publish --packagePath "inline-sql-${RELEASE_VERSION}.vsix"
