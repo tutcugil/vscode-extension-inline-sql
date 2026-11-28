@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Fixed
+
+- Resize the extension icon to 256×256 pixels; the VS Code Marketplace rejected 0.3.0 because the icon exceeded 1024×1024. A test now checks the icon size.
+
 ## 0.3.0
 
 ### Added
