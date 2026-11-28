@@ -32,19 +32,24 @@ export const ALL_SQL_KEYWORDS = [
  * Uses iterative stripping instead of nested regex quantifiers to avoid ReDoS.
  */
 export function matchesSqlStatementStart(text: string): boolean {
+  return SQL_STATEMENT_START_SIMPLE.test(stripLeadingSqlComments(text));
+}
+
+/** Remove leading whitespace and `--` line comments. Returns '' if only comments remain. */
+export function stripLeadingSqlComments(text: string): string {
   let s = text;
   // Strip leading whitespace and -- comments iteratively
   while (s.length > 0) {
     s = s.replace(/^\s+/, '');
     if (s.startsWith('--')) {
       const nl = s.indexOf('\n');
-      if (nl === -1) { return false; }
+      if (nl === -1) { return ''; }
       s = s.slice(nl + 1);
     } else {
       break;
     }
   }
-  return SQL_STATEMENT_START_SIMPLE.test(s);
+  return s;
 }
 
 const SQL_STATEMENT_START_SIMPLE = new RegExp(

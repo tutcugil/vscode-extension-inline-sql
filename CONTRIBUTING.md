@@ -36,7 +36,11 @@ npm run typecheck   # Typecheck without emitting files
 npm audit --audit-level=moderate
 ```
 
-`npm test` compiles TypeScript tests into `out/test/suite` and runs Mocha. Regression tests cover extraction, interpolation preservation, configuration discovery and validation, formatting commands, completion, and database cache isolation. VS Code APIs and database drivers are simulated in these tests; they do not launch VS Code or connect to a live database.
+`npm test` compiles TypeScript tests into `out/test/suite` and runs Mocha. Tests cover detection for every host language, highlighting ranges, completion, validation per dialect, formatting commands, configuration, extension activation, and connection management (credentials, workspace trust, TLS, caching). They do not launch VS Code or connect to a live database:
+
+- `test/helpers/vscodeStub.ts` is a reusable fake of the VS Code API (documents, editors, events, diagnostics, commands, settings, fake timers). Load a module under test with `loadWithVscode(stub.vscode, '<path under src>')` so each test file gets an isolated copy.
+- Database drivers are small fake modules written to a temporary workspace in `test/suite/connectionManager.test.ts`.
+- Add a regression test for every bug fix (`test/suite/regressions.test.ts` collects cross-cutting ones), and check that it fails without the fix.
 
 For manual verification in the Extension Development Host:
 
@@ -84,7 +88,8 @@ src/
 │   ├── sqlCompletionProvider.ts # Autocomplete provider
 │   └── sqlKeywords.ts           # Keyword + snippet definitions
 ├── validation/
-│   └── sqlDiagnosticsProvider.ts # Syntax validation
+│   ├── sqlDiagnosticsProvider.ts # Syntax validation
+│   └── trackedText.ts           # Maps parser offsets back to source text
 ├── formatting/
 │   ├── sqlFormattingProvider.ts # Formatting commands and edit coordination
 │   ├── formatterConfiguration.ts # Workspace configuration discovery
@@ -95,21 +100,40 @@ src/
     └── schemaCache.ts           # Schema metadata cache
 
 syntaxes/                        # Legacy grammar files (not registered or packaged)
-test/                            # Unit tests and fixtures
+test/
+├── helpers/vscodeStub.ts        # Fake VS Code API for unit tests
+├── suite/                       # Mocha test suites
+└── fixtures/                    # Sample host-language files
 ```
 
 ## CI/CD
 
-Pull requests and pushes to `main`, `test` and `prod` run lint, typechecking, regression tests, a dependency audit and production VSIX packaging through `.github/workflows/ci.yml`. Package contents are explicitly allowlisted so local configuration and credentials are excluded. Dependabot checks npm packages and GitHub Actions weekly.
+Pull requests and pushes to `main`, `test` and `prod` run `.github/workflows/ci.yml` as staged jobs:
+
+```
+build ─┬─ lint ───────┐
+       ├─ typecheck ──┤
+       ├─ unit-tests ─┼─ package (VSIX artifact)
+       └─ audit ──────┘
+```
+
+`build` installs dependencies and creates the production bundle; the four checks run in parallel; `package` builds the VSIX and uploads it as the `inline-sql-vsix` artifact. All actions are pinned to commit SHAs and Dependabot keeps them current. Package contents are explicitly allowlisted so local configuration and credentials are excluded. Dependabot checks npm packages and GitHub Actions weekly.
 
 TypeScript stays on 5.9 because the current TypeScript ESLint parser does not support TypeScript 7. The VS Code type definitions are pinned to the minimum supported API (1.85).
 
 Releases are automated via GitHub Actions (`.github/workflows/release.yml`):
 
+```
+verify (ci.yml) ─ version ─ package ─┬─ github-release ─┬─ publish-marketplace (prod only)
+                                     └─ publish-npm ────┘
+```
+
 - **Trigger**: PR merged to `test` or `prod` branch
 - **test branch**: Creates a prerelease with a `-test` release tag and npm version; the VSIX keeps the numeric extension version and uses the prerelease flag
 - **prod branch**: Creates a stable release + publishes to VS Code Marketplace
 - Both branches publish to GitHub Packages with an explicit npm dist-tag: `test` for prereleases and `latest` for stable releases. Test publications do not replace the stable `latest` tag.
+- The release tag is created on the merged commit. The VSIX and bundle are built once in `package` and reused by every publishing job.
+- Only `github-release` (`contents: write`) and `publish-npm` (`packages: write`) get write permissions. `github-release` and `publish-npm` run in parallel, so check both when a release fails.
 
 For a release, update the version in both the manifest and lockfile without creating a Git tag locally:
 

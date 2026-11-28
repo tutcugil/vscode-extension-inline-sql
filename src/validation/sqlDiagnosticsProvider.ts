@@ -3,6 +3,8 @@ import { documentSqlRegions } from '../configuration';
 import { SqlRegion } from '../types';
 
 import { Parser } from 'node-sql-parser';
+import { transformInterpolations } from '../detection/interpolations';
+import { TrackedText } from './trackedText';
 
 const DIALECT_MAP: Record<string, string> = {
   mysql: 'MySQL',
@@ -143,8 +145,8 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
    * Normalize SQL text to make it more parser-friendly.
    * Dialect-aware: TransactSQL keeps bracket identifiers, others convert to backticks.
    */
-  private normalizeSql(sql: string, dialect: string): string {
-    let s = sql;
+  private normalizeSql(sql: string, dialect: string): TrackedText {
+    let s = TrackedText.from(sql);
 
     // Normalize placeholders inside bracket identifiers:
     // [QUEUE_MESSAGE_@__p___PROCESSING] → [QUEUE_MESSAGE_X_PROCESSING]
@@ -207,7 +209,7 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
    * Only includes keywords that unambiguously start a new statement.
    * SELECT is excluded because it commonly appears as part of INSERT...SELECT.
    */
-  private static readonly STMT_BOUNDARY = /(?<=\n)\s*(?=(?:INSERT|UPDATE|DELETE|DECLARE|BEGIN|COMMIT|ROLLBACK|IF|END|EXEC(?:UTE)?|DROP|CREATE|ALTER|MERGE|TRUNCATE|PRINT|RAISERROR|THROW|USE|GO)\b)/i;
+  private static readonly STMT_BOUNDARY = /(?<=\n)[ \t]*(?=(?:INSERT|UPDATE|DELETE|DECLARE|BEGIN|COMMIT|ROLLBACK|IF|END|EXEC(?:UTE)?|DROP|CREATE|ALTER|MERGE|TRUNCATE|PRINT|RAISERROR|THROW|USE|GO)\b)/i;
 
   /**
    * Split a multi-statement T-SQL block into individual statements.
@@ -220,6 +222,17 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
 
     for (let i = 0; i < sql.length; i++) {
       const ch = sql[i];
+
+      // Skip comments: quotes and semicolons inside them are not SQL syntax
+      if (sql.startsWith('--', i) || sql.startsWith('/*', i)) {
+        const block = sql[i + 1] === '*';
+        const close = block ? sql.indexOf('*/', i + 2) : sql.indexOf('\n', i + 2);
+        const end = close < 0 ? sql.length : close + (block ? 2 : 0);
+        if (!current.trim()) { currentStart = end; }
+        else { current += sql.slice(i, end); }
+        i = end - 1;
+        continue;
+      }
 
       // Skip string literals
       if (ch === '\'') {
@@ -260,17 +273,35 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
     const refined: Array<{ sql: string; offset: number }> = [];
     for (const entry of results) {
       const parts = entry.sql.split(SqlDiagnosticsProvider.STMT_BOUNDARY);
-      let offset = entry.offset;
+      let searchFrom = 0;
       for (const part of parts) {
         const t = part.trim();
         if (t) {
-          refined.push({ sql: t, offset: offset + entry.sql.indexOf(t, offset - entry.offset) });
+          const index = entry.sql.indexOf(t, searchFrom);
+          refined.push({ sql: t, offset: entry.offset + index });
+          searchFrom = index + t.length;
         }
-        offset += part.length;
       }
     }
 
     return refined;
+  }
+
+  /**
+   * Map an index in region.sqlText (interpolations replaced by placeholders) to a
+   * document offset, so diagnostics land on the real source text.
+   */
+  private regionOffsetMapper(region: SqlRegion): (index: number) => number {
+    const literal = region.literal;
+    if (literal) {
+      const offsets: number[] = [];
+      const placeholder = region.languageId === 'csharp' ? '@__p__' : '__P__';
+      const text = transformInterpolations(literal, region.languageId, () => placeholder, offsets);
+      if (text === region.sqlText) {
+        return index => literal.contentStart + offsets[Math.max(0, Math.min(index, offsets.length - 1))];
+      }
+    }
+    return index => region.startOffset + index;
   }
 
   private validateRegion(
@@ -286,6 +317,9 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
       return [];
     }
 
+    const leading = region.sqlText.length - region.sqlText.trimStart().length;
+    const toDocument = this.regionOffsetMapper(region);
+
     // Multi-statement T-SQL blocks: split into statements, validate DML ones individually
     if (MULTI_STATEMENT_PATTERN.test(sql)) {
       const statements = this.splitStatements(sql);
@@ -297,9 +331,7 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
         // Skip fragments
         if (SQL_FRAGMENT_PATTERN.test(stmt.sql)) { continue; }
 
-        const stmtOffset = region.startOffset + (region.sqlText.length - region.sqlText.trimStart().length) + stmt.offset;
-
-        const diag = this.validateSingleStatement(document, stmt.sql, stmtOffset, region, dialect);
+        const diag = this.validateSingleStatement(document, stmt.sql, leading + stmt.offset, region, dialect, toDocument);
         if (diag) { diagnostics.push(diag); }
       }
 
@@ -311,40 +343,44 @@ export class SqlDiagnosticsProvider implements vscode.Disposable {
       return [];
     }
 
-    const leadingTrimmed = region.sqlText.length - region.sqlText.trimStart().length;
-    const diag = this.validateSingleStatement(document, sql, region.startOffset + leadingTrimmed, region, dialect);
+    const diag = this.validateSingleStatement(document, sql, leading, region, dialect, toDocument);
     return diag ? [diag] : [];
   }
 
+  /**
+   * @param sqlIndex - where `sql` starts in region.sqlText
+   * @param toDocument - maps a region.sqlText index to a document offset
+   */
   private validateSingleStatement(
     document: vscode.TextDocument,
     sql: string,
-    sqlDocOffset: number,
+    sqlIndex: number,
     region: SqlRegion,
     dialect: string,
+    toDocument: (index: number) => number,
   ): vscode.Diagnostic | undefined {
-    const normalizedSql = this.normalizeSql(sql, dialect);
+    const normalized = this.normalizeSql(sql, dialect);
 
     try {
-      this.parser.astify(normalizedSql, { database: dialect });
+      this.parser.astify(normalized.text, { database: dialect });
       return undefined;
     } catch (err: unknown) {
       const error = err as { message?: string; location?: { start?: { offset?: number; line?: number; column?: number } } };
       const message = error.message || 'SQL syntax error';
+      const clamp = (offset: number) => Math.max(region.startOffset, Math.min(offset, region.endOffset));
 
       let range: vscode.Range;
       if (error.location?.start) {
-        const rawOffset = sqlDocOffset + (error.location.start.offset || 0);
-        const errorOffset = Math.max(region.startOffset, Math.min(rawOffset, region.endOffset - 1));
-        const startPos = document.positionAt(errorOffset);
+        // Parser offsets refer to the normalized text; map them back through normalization
+        // and interpolation placeholders to the source.
+        const sourceIndex = sqlIndex + normalized.originalOffset(error.location.start.offset || 0);
+        const errorOffset = Math.max(region.startOffset, Math.min(toDocument(sourceIndex), region.endOffset - 1));
         const endOffset = Math.min(errorOffset + 10, region.endOffset);
-        const endPos = document.positionAt(endOffset);
-        range = new vscode.Range(startPos, endPos);
+        range = new vscode.Range(document.positionAt(errorOffset), document.positionAt(endOffset));
       } else {
-        const startPos = document.positionAt(sqlDocOffset);
-        const endOffset = Math.min(sqlDocOffset + sql.length, region.endOffset);
-        const endPos = document.positionAt(endOffset);
-        range = new vscode.Range(startPos, endPos);
+        const start = clamp(toDocument(sqlIndex));
+        const end = clamp(toDocument(sqlIndex + sql.length));
+        range = new vscode.Range(document.positionAt(start), document.positionAt(end));
       }
 
       const cleanMessage = this.cleanErrorMessage(message);

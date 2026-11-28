@@ -4,6 +4,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Must match engines.vscode (^1.85.0); vsce rejects newer typings.
+      - dependency-name: "@types/vscode"
+      # Keep typings aligned with the minimum supported Node (engines.node >=22).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # TypeScript 7 is not yet supported by typescript-eslint (peer < 7).
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
