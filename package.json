@@ -2,7 +2,7 @@
   "name": "vscode-extension-inline-sql",
   "displayName": "Inline SQL Highlighter",
   "description": "SQL syntax highlighting, autocomplete, validation, and formatting for inline SQL strings",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "tutcugil",
   "icon": "images/icon.png",
   "engines": {
@@ -147,6 +147,15 @@
               "passwordEnv": {
                 "type": "string",
                 "description": "Environment variable containing the database password."
+              },
+              "ssl": {
+                "type": "boolean",
+                "description": "Connect over TLS. Defaults to false for postgres/mysql; mssql always encrypts unless set to false."
+              },
+              "sslRejectUnauthorized": {
+                "type": "boolean",
+                "default": true,
+                "description": "Verify the server's TLS certificate. Set to false only for self-signed certificates you trust."
               }
             },
             "required": [

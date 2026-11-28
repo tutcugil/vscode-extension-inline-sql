@@ -392,6 +392,44 @@ describe('Connection manager', () => {
       assert.strictEqual(fetch.calls, 2);
     });
 
+    it('postgres and mysql: use TLS with certificate validation only when ssl is enabled', async () => {
+      for (const driver of ['postgres', 'mysql']) {
+        for (const [settings, expected] of [
+          [{}, undefined],
+          [{ ssl: false }, undefined],
+          [{ ssl: true }, { rejectUnauthorized: true }],
+          [{ ssl: true, sslRejectUnauthorized: false }, { rejectUnauthorized: false }],
+        ] as const) {
+          manager?.dispose();
+          driverLog().configs.length = 0;
+          configure({ driver, ...settings });
+          host.vscode.workspace.workspaceFolders = [{ uri: { scheme: 'file', fsPath: workspace } }];
+          await manager.getSchema();
+          assert.deepStrictEqual(driverLog().configs[0].ssl, expected, `${driver} ${JSON.stringify(settings)}`);
+        }
+      }
+    });
+
+    it('mssql: ssl false disables encryption and sslRejectUnauthorized false trusts the certificate', async () => {
+      for (const [settings, expected] of [
+        [{ ssl: false }, { encrypt: false, trustServerCertificate: false }],
+        [{ sslRejectUnauthorized: false }, { encrypt: true, trustServerCertificate: true }],
+      ] as const) {
+        manager?.dispose();
+        driverLog().configs.length = 0;
+        configure({ driver: 'mssql', ...settings });
+        host.vscode.workspace.workspaceFolders = [{ uri: { scheme: 'file', fsPath: workspace } }];
+        await manager.getSchema();
+        assert.deepStrictEqual(driverLog().configs[0].options, expected);
+      }
+    });
+
+    it('rejects non-boolean TLS settings', () => {
+      assert.strictEqual(configure({ ssl: 'yes' }).getActiveConnectionConfig(), undefined);
+      manager.dispose();
+      assert.strictEqual(configure({ sslRejectUnauthorized: 0 }).getActiveConnectionConfig(), undefined);
+    });
+
     it('refreshSchema bypasses the cache and the retry back-off and reports the table count', async () => {
       configure();
       let fail = true;
@@ -403,6 +441,50 @@ describe('Connection manager', () => {
       assert.deepStrictEqual(host.messages.info, ['Inline SQL: Schema refreshed — 2 tables loaded.']);
       await manager.refreshSchema();
       assert.strictEqual(fetch.calls, 3);
+    });
+
+    it('refreshSchema explains why it cannot run', async () => {
+      host.vscode.workspace.isTrusted = false;
+      configure();
+      await manager.refreshSchema();
+      host.vscode.workspace.isTrusted = true;
+      host.settings.activeConnection = '';
+      await manager.refreshSchema();
+      host.settings.activeConnection = 'missing';
+      await manager.refreshSchema();
+      host.settings.activeConnection = 'main';
+      host.settings.connections = [{ name: 'main', driver: 'postgres', host: 'db.internal', database: 'app', passwordEnv: ENV }];
+      await manager.refreshSchema();
+      host.settings.connections = [{ name: 'main', driver: 'oracle', host: 'db.internal', database: 'app' }];
+      await manager.refreshSchema();
+      assert.deepStrictEqual(host.messages.warning, [
+        'Inline SQL: Cannot refresh schema — database connections require a trusted workspace.',
+        'Inline SQL: Cannot refresh schema — no active connection. Set inlineSql.activeConnection.',
+        'Inline SQL: Cannot refresh schema — no connection named "missing" in inlineSql.connections.',
+        `Inline SQL: Cannot refresh schema — environment variable ${ENV} (passwordEnv) is not set.`,
+        'Inline SQL: Cannot refresh schema — connection "main" has invalid settings.',
+      ]);
+    });
+
+    it('completion gets the cached schema at once and never waits long for a slow database', async () => {
+      configure();
+      let resolve!: (schema: SchemaInfo) => void;
+      const fetch = stubFetch(manager, () => new Promise(r => { resolve = r; }));
+      const started = realNow();
+      assert.strictEqual(await manager.getSchemaForCompletion(20), undefined);
+      assert.ok(realNow() - started < 1000);
+      assert.strictEqual(await manager.getSchemaForCompletion(20), undefined);
+      assert.strictEqual(fetch.calls, 1, 'the background fetch is shared');
+      resolve(schemaOf('users'));
+      await new Promise(r => setImmediate(r));
+      assert.deepStrictEqual((await manager.getSchemaForCompletion(20))?.tables.map(t => t.name), ['users']);
+      assert.strictEqual(fetch.calls, 1);
+    });
+
+    it('completion uses a fast first fetch without waiting for the next request', async () => {
+      configure();
+      stubFetch(manager, async () => schemaOf('orders'));
+      assert.deepStrictEqual((await manager.getSchemaForCompletion())?.tables.map(t => t.name), ['orders']);
     });
 
     it('stops serving schemas, discards in-flight results and removes listeners after dispose', async () => {

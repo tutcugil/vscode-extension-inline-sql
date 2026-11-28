@@ -27,6 +27,13 @@ function lazyRequire(moduleName: string): any {
 
 /** Connection timeout in milliseconds */
 const CONNECTION_TIMEOUT_MS = 10000;
+/** How long a completion request may wait for a first schema fetch. */
+const COMPLETION_SCHEMA_WAIT_MS = 300;
+
+/** TLS options for pg and mysql2; undefined keeps the driver's plain connection. */
+function tlsOptions(config: DbConnectionConfig): { rejectUnauthorized: boolean } | undefined {
+  return config.ssl ? { rejectUnauthorized: config.sslRejectUnauthorized !== false } : undefined;
+}
 
 export class ConnectionManager implements vscode.Disposable {
   private schemaCache: SchemaCache;
@@ -75,7 +82,9 @@ export class ConnectionManager implements vscode.Disposable {
         typeof conn.database !== 'string' || !conn.database ||
         (conn.user !== undefined && typeof conn.user !== 'string') ||
         (conn.password !== undefined && typeof conn.password !== 'string') ||
-        (conn.passwordEnv !== undefined && (typeof conn.passwordEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(conn.passwordEnv)))) {
+        (conn.passwordEnv !== undefined && (typeof conn.passwordEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(conn.passwordEnv))) ||
+        (conn.ssl !== undefined && typeof conn.ssl !== 'boolean') ||
+        (conn.sslRejectUnauthorized !== undefined && typeof conn.sslRejectUnauthorized !== 'boolean')) {
       return undefined;
     }
 
@@ -159,6 +168,23 @@ export class ConnectionManager implements vscode.Disposable {
     }
   }
 
+  /**
+   * Schema for completion: the cached schema, or whatever a fetch returns within
+   * `timeoutMs`. A slow or unreachable database never blocks completion; the fetch
+   * keeps running in the background and fills the cache for the next request.
+   */
+  async getSchemaForCompletion(timeoutMs = COMPLETION_SCHEMA_WAIT_MS): Promise<SchemaInfo | undefined> {
+    const cached = this.getSchemaSync();
+    if (cached) { return cached; }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs); });
+    try {
+      return await Promise.race([this.getSchema(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   getSchemaSync(): SchemaInfo | undefined {
     const connConfig = this.getActiveConnectionConfig();
     if (!connConfig) { return undefined; }
@@ -167,12 +193,35 @@ export class ConnectionManager implements vscode.Disposable {
 
   async refreshSchema(): Promise<void> {
     this.invalidate();
+    const unavailable = this.unavailableReason();
+    if (unavailable) {
+      vscode.window.showWarningMessage(`Inline SQL: Cannot refresh schema — ${unavailable}`);
+      return;
+    }
     const schema = await this.getSchema();
     if (schema) {
       vscode.window.showInformationMessage(
         `Inline SQL: Schema refreshed — ${schema.tables.length} tables loaded.`
       );
     }
+  }
+
+  /** Why there is no usable active connection, or undefined when there is one. */
+  private unavailableReason(): string | undefined {
+    if (this.disposed) { return 'the extension is shutting down.'; }
+    if (!vscode.workspace.isTrusted) { return 'database connections require a trusted workspace.'; }
+    const config = vscode.workspace.getConfiguration('inlineSql');
+    const activeName = config.get<string>('activeConnection', '');
+    if (!activeName) { return 'no active connection. Set inlineSql.activeConnection.'; }
+    const connections = config.get<DbConnectionConfig[]>('connections', []);
+    const conn = Array.isArray(connections) ? connections.find(c => c && c.name === activeName) : undefined;
+    if (!conn) { return `no connection named "${activeName}" in inlineSql.connections.`; }
+    if (typeof conn.passwordEnv === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(conn.passwordEnv) &&
+        process.env[conn.passwordEnv] === undefined) {
+      return `environment variable ${conn.passwordEnv} (passwordEnv) is not set.`;
+    }
+    if (!this.getActiveConnectionConfig()) { return `connection "${activeName}" has invalid settings.`; }
+    return undefined;
   }
 
   private async fetchSchema(config: DbConnectionConfig): Promise<SchemaInfo | undefined> {
@@ -198,6 +247,7 @@ export class ConnectionManager implements vscode.Disposable {
       password: config.password,
       connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
       query_timeout: CONNECTION_TIMEOUT_MS,
+      ssl: tlsOptions(config),
     });
 
     try {
@@ -227,6 +277,7 @@ export class ConnectionManager implements vscode.Disposable {
       user: config.user,
       password: config.password,
       connectTimeout: CONNECTION_TIMEOUT_MS,
+      ssl: tlsOptions(config),
     });
 
     try {
@@ -252,7 +303,7 @@ export class ConnectionManager implements vscode.Disposable {
       database: config.database,
       user: config.user,
       password: config.password,
-      options: { encrypt: true, trustServerCertificate: false },
+      options: { encrypt: config.ssl !== false, trustServerCertificate: config.sslRejectUnauthorized === false },
       connectionTimeout: CONNECTION_TIMEOUT_MS,
       requestTimeout: CONNECTION_TIMEOUT_MS,
     });

@@ -171,6 +171,7 @@ export function createVscodeStub() {
     textDocument: new Emitter<{ document: FakeDocument }>(),
     closeDocument: new Emitter<FakeDocument>(),
     activeEditor: new Emitter<FakeEditor | undefined>(),
+    visibleEditors: new Emitter<FakeEditor[]>(),
   };
   const collection = {
     disposed: false,
@@ -214,6 +215,7 @@ export function createVscodeStub() {
         return type;
       },
       onDidChangeActiveTextEditor: events.activeEditor.event,
+      onDidChangeVisibleTextEditors: events.visibleEditors.event,
       showErrorMessage: (message: string) => { messages.error.push(message); },
       showWarningMessage: (message: string) => { messages.warning.push(message); },
       showInformationMessage: (message: string) => { messages.info.push(message); },
@@ -253,7 +255,7 @@ export function createVscodeStub() {
       return diagnostics.get(document.uri.toString());
     },
     listenerCount(): number {
-      return events.configuration.size + events.textDocument.size + events.closeDocument.size + events.activeEditor.size;
+      return events.configuration.size + events.textDocument.size + events.closeDocument.size + events.activeEditor.size + events.visibleEditors.size;
     },
   };
 }

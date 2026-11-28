@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- `ssl` and `sslRejectUnauthorized` connection settings: TLS for PostgreSQL and MySQL, and control over encryption and certificate checks for SQL Server.
+- **Refresh Schema Cache** explains why it cannot run (untrusted workspace, no or unknown active connection, unset `passwordEnv` variable, invalid settings).
+- Highlighting in every visible editor, including split views.
+
+### Changed
+
+- Short UI strings that only start with a statement word (`'delete'`, `'Create account'`, `'Delete item?'`, `type: 'UPDATE'`) are no longer detected, highlighted or validated as SQL.
+- Completion no longer waits for a slow or unreachable database; the schema loads in the background.
+- **Format All SQL in File** reports strings it could not format in one summary warning.
+
+### Fixed
+
+- Validation warnings land on the offending token when interpolations, `@params`, bracket identifiers or other normalized syntax come before the error, and on the right statement in multi-statement T-SQL blocks.
+- SQL strings after JSX closing or self-closing tags were missed.
+- `#` in Python f-string format specs (`{x:#x}`) was read as a comment.
+- Java text blocks gained or lost indentation on every format run; blank lines between statements no longer receive trailing whitespace.
+- Quotes and semicolons inside SQL comments split T-SQL blocks incorrectly.
+- Regex literals with quotes inside template interpolations (`${s.replace(/'/g, "")}`) broke detection.
+- Interpolations with nested braces (`${fn({ a })}`) were only partly highlighted.
+- An invalid host or port setting showed an error on every completion request.
+- Validation slowed down quadratically on strings with many blank lines.
+
+### Maintenance
+
+- Unit tests grew from 106 to over 300, with a reusable VS Code API stub.
+- CI runs as staged jobs (build → lint, typecheck, unit tests, audit → package); the release workflow reuses CI, grants write permissions only to publishing jobs and tags the merged commit.
+- Dependency updates and npm `overrides` resolve all open Dependabot and `npm audit` advisories.
+
 ## 0.2.1
 
 ### Fixed
