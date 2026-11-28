@@ -76,6 +76,27 @@ describe('SQL validation diagnostics', () => {
     }
   });
 
+  it('places errors after interpolations on the offending token', () => {
+    const cases: Array<[string, string]> = [
+      ['typescript', 'const q = `SELECT ${someLongExpression(a, b)}, name FROM users WHERE id = ${userId} ORDER users`;'],
+      ['python', 'q = f"SELECT {some_long_expression(a, b)}, name FROM users WHERE id = {user_id} ORDER users"'],
+      ['csharp', 'var q = $"SELECT {SomeLongExpression(a, b)}, name FROM users WHERE id = {userId} ORDER users";'],
+    ];
+    for (const [languageId, source] of cases) {
+      const { document, diagnostics } = validate(source, languageId);
+      assert.strictEqual(diagnostics?.length, 1, languageId);
+      assert.strictEqual(document.offsetAt(diagnostics![0].range.start), source.lastIndexOf('users'), languageId);
+      provider!.dispose();
+    }
+  });
+
+  it('places errors after normalized parameters and bracket identifiers on the offending token', () => {
+    const source = 'var q = "SELECT [Id], [Name] FROM [dbo].[Users] WHERE Id = @userIdentifier AND Name = @name ORDER Name";';
+    const { document, diagnostics } = validate(source, 'csharp');
+    assert.strictEqual(diagnostics?.length, 1);
+    assert.strictEqual(document.offsetAt(diagnostics![0].range.start), source.lastIndexOf('Name'));
+  });
+
   it('clamps diagnostics for interpolated strings to the string content', () => {
     const source = 'const q = `SELECT ${a}, ${b}, FROM ${t}`;';
     const { document, diagnostics } = validate(source);
@@ -180,6 +201,13 @@ describe('SQL validation diagnostics', () => {
     const { document, diagnostics } = validate(source, 'csharp');
     assert.strictEqual(diagnostics?.length, 1);
     assert.strictEqual(document.offsetAt(diagnostics![0].range.start), source.indexOf('t; SELECT 1'));
+  });
+
+  it('ignores quotes and semicolons inside SQL comments when splitting blocks', () => {
+    const source = 'var q = @"SET NOCOUNT ON;\n-- don\'t; stop\nSELECT id FROM users; /* it\'s; fine */ SELECT id, FROM t;";';
+    const { document, diagnostics } = validate(source, 'csharp');
+    assert.strictEqual(diagnostics?.length, 1);
+    assert.strictEqual(document.offsetAt(diagnostics![0].range.start), source.lastIndexOf('t;'));
   });
 
   it('does not validate when disabled and clears diagnostics when it becomes disabled', () => {

@@ -73,10 +73,11 @@ export class SqlFormattingProvider implements vscode.Disposable {
     // Apply edits in reverse order to preserve offsets
     const sortedRegions = [...regions].sort((a, b) => b.startOffset - a.startOffset);
     let formattedCount = 0;
+    const failures: string[] = [];
 
     const applied = await editor.edit(editBuilder => {
       for (const region of sortedRegions) {
-        const formatted = this.formatRegion(document, region, options);
+        const formatted = this.formatRegion(document, region, options, failures);
         if (formatted) {
           const range = new vscode.Range(
             document.positionAt(region.startOffset),
@@ -89,6 +90,12 @@ export class SqlFormattingProvider implements vscode.Disposable {
     });
 
     if (applied) { vscode.window.showInformationMessage(`Inline SQL: Formatted ${formattedCount} SQL region(s).`); }
+    // One summary instead of a notification per string that could not be formatted.
+    if (failures.length) {
+      vscode.window.showWarningMessage(
+        `Inline SQL: Failed to format ${failures.length} SQL region(s) — ${failures[failures.length - 1]}`
+      );
+    }
   }
 
   private async loadOptions(document: vscode.TextDocument): Promise<SqlFormatOptions | undefined> {
@@ -108,7 +115,10 @@ export class SqlFormattingProvider implements vscode.Disposable {
     return true;
   }
 
-  private formatRegion(document: vscode.TextDocument, region: SqlRegion, options: SqlFormatOptions): string | undefined {
+  /** Formats one region; failures are collected in `failures` when given, otherwise shown. */
+  private formatRegion(
+    document: vscode.TextDocument, region: SqlRegion, options: SqlFormatOptions, failures?: string[],
+  ): string | undefined {
     try {
       if (!region.literal) { return undefined; }
       const startPos = document.positionAt(region.startOffset);
@@ -117,7 +127,8 @@ export class SqlFormattingProvider implements vscode.Disposable {
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       console.error('Inline SQL: format error:', detail);
-      vscode.window.showWarningMessage(`Inline SQL: Failed to format SQL — ${detail}`);
+      if (failures) { failures.push(detail); }
+      else { vscode.window.showWarningMessage(`Inline SQL: Failed to format SQL — ${detail}`); }
       return undefined;
     }
   }

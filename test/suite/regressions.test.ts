@@ -107,3 +107,17 @@ describe('Audit regressions: multi-line formatting whitespace', () => {
     assert.ok(result.includes('${a}'));
   });
 });
+
+describe('Known issues: regex literals inside interpolations', () => {
+  it('does not read quotes inside a regex literal as a string start', () => {
+    const code = 'const q = `SELECT * FROM users WHERE name = \'${name.replace(/\'/g, "")}\' AND id = ${id}`;';
+    const [region] = detectSqlRegions(code, 'typescript');
+    assert.strictEqual(region.sqlText, "SELECT * FROM users WHERE name = '__P__' AND id = __P__");
+  });
+
+  it('still treats division inside an interpolation as division', () => {
+    const code = 'const q = `SELECT * FROM t LIMIT ${total / 2} OFFSET ${page / size}`;';
+    const [region] = detectSqlRegions(code, 'typescript');
+    assert.strictEqual(region.sqlText, 'SELECT * FROM t LIMIT __P__ OFFSET __P__');
+  });
+});

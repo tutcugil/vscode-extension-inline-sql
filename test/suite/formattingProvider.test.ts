@@ -116,6 +116,15 @@ describe('SQL formatting commands', () => {
       assert.strictEqual(host.messages.warning.length, 1);
     });
 
+    it('summarizes several unformattable strings in one warning', async () => {
+      const editor = open('const a = "select id\\nfrom users"; const b = "select name\\nfrom orders"; const c = "select 1 from dual";');
+      await provider.formatAllSqlInDocument();
+      assert.ok(editor.document.text.endsWith('const c = "SELECT\\n    1\\nFROM\\n    dual";'));
+      assert.deepStrictEqual(host.messages.info, ['Inline SQL: Formatted 1 SQL region(s).']);
+      assert.strictEqual(host.messages.warning.length, 1);
+      assert.match(host.messages.warning[0], /^Inline SQL: Failed to format 2 SQL region\(s\) — /);
+    });
+
     it('reports when the document has no SQL and does nothing without an editor', async () => {
       await provider.formatAllSqlInDocument();
       assert.deepStrictEqual(host.messages, { error: [], warning: [], info: [] });

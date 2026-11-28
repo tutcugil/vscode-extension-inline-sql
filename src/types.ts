@@ -33,6 +33,10 @@ export interface DbConnectionConfig {
   user?: string;
   password?: string;
   passwordEnv?: string;
+  /** Use TLS. postgres/mysql default to false; mssql always encrypts unless set to false. */
+  ssl?: boolean;
+  /** Verify the server certificate when TLS is used (default true). */
+  sslRejectUnauthorized?: boolean;
 }
 
 export interface SchemaInfo {
