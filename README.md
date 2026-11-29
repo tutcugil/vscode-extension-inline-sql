@@ -182,6 +182,28 @@ Enable `ssl` for any database reached over an untrusted network.
 
 Schema completion refreshes expired metadata on demand. Use **Inline SQL: Refresh Schema Cache** after changing credentials or when an immediate refresh is needed. Database queries read schema metadata; the extension does not execute the SQL strings from your source files.
 
+#### Use a read-only database user
+
+The extension only reads table and column names: from `information_schema.columns` on PostgreSQL and MySQL, and from `sys.columns` on SQL Server. It never writes to the database. Still, connect with a dedicated user that cannot change data instead of an owner or admin account, so mistyped settings cannot point a privileged login at production. The database lists only the tables this user has privileges on, so grant access to every schema you want suggestions for:
+
+```sql
+-- PostgreSQL
+CREATE ROLE inline_sql LOGIN PASSWORD '...';
+GRANT USAGE ON SCHEMA public TO inline_sql;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO inline_sql;
+
+-- MySQL
+CREATE USER 'inline_sql'@'%' IDENTIFIED BY '...';
+GRANT SELECT ON mydb.* TO 'inline_sql'@'%';
+
+-- SQL Server (metadata only, no access to table data)
+CREATE LOGIN inline_sql WITH PASSWORD = '...';
+CREATE USER inline_sql FOR LOGIN inline_sql;
+GRANT VIEW DEFINITION TO inline_sql;
+```
+
+Prefer a development or staging database where possible.
+
 ## Troubleshooting
 
 | Symptom | What to check |
