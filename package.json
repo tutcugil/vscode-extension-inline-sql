@@ -212,7 +212,7 @@
   },
   "dependencies": {
     "node-sql-parser": "^5.3.2",
-    "sql-formatter": "^15.8.2"
+    "sql-formatter": "^15.10.1"
   },
   "repository": {
     "type": "git",
